@@ -2,29 +2,42 @@
 
 Live: https://vehicle-request-portal.diamondj04102026.workers.dev
 
-- **Frontend:** `public/index.html` (single-page app)
-- **Database:** Cloud Firestore, project `profjero-codelab`
-  - `moveit/meta`: users, departments, vehicles, drivers, destinations, settings
-  - `moveit_requests/{id}`: one document per request
-  - `moveit_notifs/{userId}`: each person's notifications
-  - Changes from other users show up live (Firestore `onSnapshot`). The browser also keeps an offline cache.
-- **Hosting:** Cloudflare Worker (`src/worker.js`), which serves the page and the bundled Firebase SDK.
+- **Sign-in:** Firebase Authentication (email + password). No passwords are stored in the code or in Firestore.
+- **Data:** Cloud Firestore, project `profjero-codelab`
+  - `users/{uid}`: portal profile for each Firebase login (name, email, role, department, rank, active)
+  - `settings/app`: departments, vehicles, drivers, destinations, acting director, request counter
+  - `settings/setup`: marks that the first Administrator has set the portal up
+  - `requests/{id}`: one document per vehicle request
+  - `notifications/{userId}`: each person's notifications
+  - Changes from other users show up live (Firestore `onSnapshot`).
+- **Hosting:** Cloudflare Worker (`src/worker.js`), which serves `public/index.html` and the bundled Firebase SDK.
+
+## One-time Firebase setup (console.firebase.google.com → profjero-codelab)
+
+1. **Authentication → Get started → Sign-in method → Email/Password → Enable.**
+2. **Authentication → Settings → Authorized domains → Add** `vehicle-request-portal.diamondj04102026.workers.dev`
+   (needed for password-reset emails).
+3. **Authentication → Users → Add user**: create the Administrator's email and password.
+4. **Firestore Database → Rules**: paste in `firestore.rules`, then **Publish**.
+5. Open the portal and sign in as that Administrator. On an empty portal, the first sign-in becomes
+   the Administrator: enter your name, then add everyone else under **Users**.
+   Do this right after publishing the rules.
+
+## Managing users
+
+- **Add:** Users page → Create login. This creates the Firebase login and shows a temporary password.
+  The person must choose a new password when they first sign in.
+- **Forgot password:** use "Forgot password?" on the sign-in page, or "Send password reset" on the Users page.
+- **Disable / Remove:** takes away portal access straight away. To delete the Firebase login itself,
+  delete it in Authentication → Users.
 
 ## Develop / deploy
 
 ```bash
 npm install
-npm run dev      # local server on http://localhost:8787 (uses the real Firestore)
+npm run dev      # http://localhost:8787 (real Firebase project)
 npm run deploy   # build the Firebase bundle and deploy to Cloudflare
 ```
 
-## Firestore security rules
-
-`firestore.rules` limits access to the portal's collections. To publish it, either paste it into
-Firebase console → Firestore → Rules, or run `npx firebase-tools deploy --only firestore:rules`.
-
-The portal uses its own accounts rather than Firebase Authentication, so anyone with the site's
-Firebase config can read and write these collections. Moving sign-in to Firebase Auth would close that gap.
-
-Default accounts on first run: `admin/admin123`, `dg/dg123`, `hod/hod123`, `officer/officer123`,
-`transport/transport123`. Change these passwords right away.
+To test without touching real data, run the Firebase emulators (`npx firebase-tools emulators:start --only auth,firestore`)
+and open http://localhost:8787/?emulator. The emulators also apply `firestore.rules`.

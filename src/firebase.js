@@ -1,7 +1,10 @@
-/* Bundled into public/firebase.js by `npm run build`; loaded lazily by index.html. */
-export { initializeApp } from 'firebase/app';
+/* Bundled into public/firebase.js by `npm run build`; loaded by index.html. */
+export { initializeApp, deleteApp } from 'firebase/app';
 export {
-  initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, collection, getDoc, getDocs, onSnapshot, writeBatch
+  getFirestore, connectFirestoreEmulator, doc, collection, getDoc, getDocs, onSnapshot, writeBatch
 } from 'firebase/firestore';
+export {
+  getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, signOut, createUserWithEmailAndPassword,
+  sendPasswordResetEmail, updatePassword, reauthenticateWithCredential, EmailAuthProvider
+} from 'firebase/auth';
 export { getAnalytics, isSupported as analyticsSupported } from 'firebase/analytics';

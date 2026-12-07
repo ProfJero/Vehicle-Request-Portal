@@ -1,18 +1,52 @@
 rules_version = '2';
-// The portal signs users in with its own accounts (not Firebase Auth), so the browser
-// talks to Firestore unauthenticated. These rules limit access to the portal's own
-// collections and close everything else in the project.
+// MoveIt – Vehicle Request Portal
+// Sign-in is Firebase Authentication. Access comes from the person's profile in users/{uid},
+// which only the Administrator can create, change or remove.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /moveit/{docId} {
-      allow read, write: if docId == 'meta';
+    function signedIn()  { return request.auth != null; }
+    function myPath()    { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function isMember()  { return signedIn() && exists(myPath()) && get(myPath()).data.active == true; }
+    function isAdmin()   { return isMember() && get(myPath()).data.role == 'admin'; }
+    function setupDone() { return exists(/databases/$(database)/documents/settings/setup); }
+
+    // Portal accounts (profiles). Passwords are never stored here; they live in Firebase Authentication.
+    match /users/{uid} {
+      allow read: if isMember() || (signedIn() && request.auth.uid == uid);
+      // The Administrator adds people. The very first sign-in on an empty portal may make itself Administrator.
+      allow create: if isAdmin()
+        || (signedIn() && request.auth.uid == uid && !setupDone()
+            && getAfter(/databases/$(database)/documents/settings/setup).data.done == true
+            && request.resource.data.role == 'admin' && request.resource.data.active == true);
+      // People may only clear their own "must change password" flag.
+      allow update: if isAdmin()
+        || (isMember() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChange'])
+            && request.resource.data.mustChange == false);
+      allow delete: if isAdmin() && request.auth.uid != uid;
     }
-    match /moveit_requests/{id} {
-      allow read, write: if true;
+
+    // Marks that the first Administrator exists; written once, never changed.
+    match /settings/setup {
+      allow read: if signedIn();
+      allow create: if signedIn() && !setupDone()
+        && getAfter(myPath()).data.role == 'admin';
     }
-    match /moveit_notifs/{id} {
-      allow read, write: if true;
+
+    // Departments, vehicles, drivers, destinations, delegation, counters
+    match /settings/app {
+      allow read, write: if isMember();
     }
+
+    match /requests/{id} {
+      allow read, write: if isMember();
+    }
+
+    match /notifications/{id} {
+      allow read, write: if isMember();
+    }
+
+    // Everything else in the project stays closed.
     match /{document=**} {
       allow read, write: if false;
     }
