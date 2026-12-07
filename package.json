@@ -1,0 +1,18 @@
+{
+  "name": "vehicle-request-portal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MoveIt – Vehicle Request Portal (Firestore + Cloudflare Workers static assets)",
+  "scripts": {
+    "build": "esbuild src/firebase.js --bundle --format=esm --minify --outfile=public/firebase.js && cp public/firebase.js public/firebase.js.txt",
+    "dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "firebase": "^13.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "wrangler": "^4.171.1"
+  }
+}

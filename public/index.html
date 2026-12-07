@@ -523,12 +523,105 @@ const NAV = {
 };
 const TITLES = {dash:'Dashboard',new:'New vehicle request',mine:'My requests',approvals:'Pending approvals',all:'Requests',depts:'Departments & heads',users:'User management',fleet:'Vehicles & drivers',reports:'Trip reports',records:'Approved records',dests:'Destinations',deleg:'Acting Regional Director'};
 
-/* ---------- 2. STORE (localStorage; wrapped so the app still runs if storage is blocked) ---------- */
+/* ---------- 2. STORE (Cloud Firestore, shared by every user; localStorage is only a fallback if Firebase cannot load) ----------
+   Firestore layout:
+     moveit/meta                 -> everything except requests and notifications (users, depts, vehicles, drivers, dests, seq, nseen, delegation)
+     moveit_requests/{requestId} -> one document per vehicle request
+     moveit_notifs/{userId}      -> {list:[...]} notifications for one person
+   Saves only write the documents that changed; other users' changes arrive live through onSnapshot. */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAi0mnAMdMJIcdKO7-lnZFYWt5insPV0ZU",
+  authDomain: "profjero-codelab.firebaseapp.com",
+  projectId: "profjero-codelab",
+  storageBucket: "profjero-codelab.firebasestorage.app",
+  messagingSenderId: "414774717311",
+  appId: "1:414774717311:web:2e9fff625ea8028265084a",
+  measurementId: "G-0R4Y7ZB15Z"
+};
 const KEY = 'moveit_db_v1';
 let db, me = null, route = 'dash';
+/* JSON with sorted keys, so data read back from Firestore compares equal to the same data built locally */
+const stable = v=>JSON.stringify(v,(k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.keys(x).sort().reduce((o,key)=>(o[key]=x[key],o),{}):x);
+const Cloud = {
+  F:null, on:false, warned:false,
+  last:{meta:{}, nseen:{}, req:{}, notif:{}}, /* JSON of what the server holds, used to write only what changed */
+  srv:{meta:null, req:new Map(), notif:new Map()},
+  async init(){
+    const F = this.F = await import('./firebase.js');
+    const app = F.initializeApp(FIREBASE_CONFIG);
+    F.analyticsSupported().then(ok=>ok&&F.getAnalytics(app)).catch(()=>{});
+    try{ this.fs = F.initializeFirestore(app,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})}); }
+    catch{ this.fs = F.getFirestore(app); }
+    this.metaRef = F.doc(this.fs,'moveit','meta');
+    this.reqCol = F.collection(this.fs,'moveit_requests');
+    this.notCol = F.collection(this.fs,'moveit_notifs');
+    this.on = true;
+  },
+  async load(){
+    const F=this.F, [m,rq,nt] = await Promise.all([F.getDoc(this.metaRef),F.getDocs(this.reqCol),F.getDocs(this.notCol)]);
+    if(!m.exists()) return null;
+    this.srv.meta = m.data();
+    rq.forEach(d=>this.srv.req.set(d.id,d.data()));
+    nt.forEach(d=>this.srv.notif.set(d.id,d.data().list||[]));
+    const out = this.assemble(); this.remember(out); return out;
+  },
+  assemble(){
+    const o = JSON.parse(JSON.stringify(this.srv.meta||{}));
+    o.requests = [...this.srv.req.values()].map(r=>JSON.parse(JSON.stringify(r))).sort((a,b)=>a.id-b.id);
+    o.notifs = [...this.srv.notif.values()].flat().map(x=>({...x})).sort((a,b)=>(b.at||0)-(a.at||0)||(b.id||0)-(a.id||0));
+    return o;
+  },
+  split(d){
+    const meta={}, req={}, notif={};
+    for(const k in d) if(k!=='requests'&&k!=='notifs'&&d[k]!==undefined) meta[k]=d[k];
+    for(const r of d.requests||[]) req[String(r.id)]=r;
+    for(const n of d.notifs||[]) (notif[String(n.to)] ||= []).push(n);
+    return {meta,req,notif};
+  },
+  remember(d){
+    const {meta,req,notif}=this.split(d), L=this.last={meta:{},nseen:{},req:{},notif:{}};
+    for(const k in meta) L.meta[k]=stable(meta[k]);
+    for(const k in meta.nseen||{}) L.nseen[k]=meta.nseen[k];
+    for(const k in req) L.req[k]=stable(req[k]);
+    for(const k in notif) L.notif[k]=stable(notif[k]);
+  },
+  /* Firestore rejects undefined values; JSON round-trip drops them just like localStorage did */
+  clean:v=>JSON.parse(JSON.stringify(v??null)),
+  save(d, full){
+    if(!this.on) return;
+    const F=this.F, {meta,req,notif}=this.split(d), L=this.last, ops=[];
+    if(full){ ops.push(b=>b.set(this.metaRef,this.clean(meta))); }
+    else{
+      const upd={}; let any=false;
+      for(const k in meta){ if(k==='nseen') continue; const s=stable(meta[k]); if(s!==L.meta[k]){ upd[k]=this.clean(meta[k]); any=true; } }
+      if(any) ops.push(b=>b.update(this.metaRef,upd));
+      const ns={}; let nsAny=false;
+      for(const k in meta.nseen||{}) if(L.nseen[k]!==meta.nseen[k]){ ns[k]=meta.nseen[k]; nsAny=true; }
+      if(nsAny) ops.push(b=>b.set(this.metaRef,{nseen:ns},{merge:true})); /* per-request counters merge, so two people saving at once don't erase each other */
+    }
+    for(const k in req){ const s=stable(req[k]); if(full||s!==L.req[k]) ops.push(b=>b.set(F.doc(this.reqCol,k),this.clean(req[k]))); }
+    for(const k in L.req) if(!(k in req)) ops.push(b=>b.delete(F.doc(this.reqCol,k)));
+    for(const k in notif){ const s=stable(notif[k]); if(full||s!==L.notif[k]) ops.push(b=>b.set(F.doc(this.notCol,k),{list:this.clean(notif[k])})); }
+    for(const k in L.notif) if(!(k in notif)) ops.push(b=>b.delete(F.doc(this.notCol,k)));
+    this.remember(d);
+    for(let i=0;i<ops.length;i+=450){ /* Firestore batches hold at most 500 writes */
+      const b=F.writeBatch(this.fs); ops.slice(i,i+450).forEach(f=>f(b));
+      b.commit().catch(e=>{ console.error('Firestore save failed',e); if(!this.warned){ this.warned=true; toast('Could not save to the cloud: '+(e.code||e.message)); } });
+    }
+  },
+  /* live updates from other users */
+  listen(onChange){
+    const F=this.F, apply=()=>{ const fresh=this.assemble(); this.remember(fresh); onChange(fresh); };
+    const opts={includeMetadataChanges:false};
+    /* every snapshot is kept; the screen is only refreshed once our own pending writes are settled */
+    F.onSnapshot(this.metaRef,opts,s=>{ if(!s.exists()) return; this.srv.meta=s.data(); if(!s.metadata.hasPendingWrites) apply(); });
+    F.onSnapshot(this.reqCol,opts,s=>{ this.srv.req=new Map(s.docs.map(d=>[d.id,d.data()])); if(!s.metadata.hasPendingWrites) apply(); });
+    F.onSnapshot(this.notCol,opts,s=>{ this.srv.notif=new Map(s.docs.map(d=>[d.id,d.data().list||[]])); if(!s.metadata.hasPendingWrites) apply(); });
+  }
+};
 const Store = {
   load(){ try{ return JSON.parse(localStorage.getItem(KEY)); }catch{ return null; } },
-  save(){ try{ notifySync(); }catch(e){ console.error(e); } try{ localStorage.setItem(KEY, JSON.stringify(db)); }catch{} },
+  save(full){ try{ notifySync(); }catch(e){ console.error(e); } if(Cloud.on) Cloud.save(db,full===true); else try{ localStorage.setItem(KEY, JSON.stringify(db)); }catch{} },
   session(v){ try{ if(v===undefined) return sessionStorage.getItem('moveit_me'); v? sessionStorage.setItem('moveit_me',v):sessionStorage.removeItem('moveit_me'); }catch{} }
 };
 async function seed(){
@@ -1290,19 +1383,42 @@ document.addEventListener('submit',async e=>{ const f=e.target.closest('[data-fo
 
 /* ---------- 7. BOOT ---------- */
 (async()=>{
-  db = Store.load() || await seed(); await migrate();
+  $('#app').innerHTML='<p style="padding:40px;text-align:center;color:#64748b">Connecting…</p>';
+  let fresh=false;
+  try{
+    await Cloud.init();
+    db = await Cloud.load();
+    if(!db){ db = Store.load() || await seed(); fresh=true; } /* empty database: upload this browser's data (or the demo seed) */
+  }catch(e){
+    console.error('Firebase unavailable, using this browser only',e); Cloud.on=false;
+    db = Store.load() || await seed();
+    setTimeout(()=>toast('Offline mode: could not reach the database'),500);
+  }
+  await migrate();
   /* repair: make sure the built-in accounts exist (e.g. data saved by an older version) */
   const defs=[['admin','System Admin','admin','Administration','admin123'],['dg','Regional Director','dg','Administration','dg123'],['transport','Transport Officer','transport','Transport','transport123']];
   for(const [un,nm,role,dept,pw] of defs){
     if(!db.users.some(u=>u.role===role)) db.users.push({id:nextId(db.users),name:nm,username:un,role,dept,pass:await hash(pw),active:true,mustChange:false});
   }
-  Store.save();
+  Store.save(fresh);
   const sid=Store.session(); me = sid? userById(+sid)||null : null;
   render();
   if(me?.mustChange) openPassword(true); else if(me) announceUnread();
+  if(Cloud.on) Cloud.listen(onRemote);
 })();
-/* another tab on this browser changed the data: refresh the bell without disturbing what is on screen */
-window.addEventListener('storage',e=>{ if(e.key!==KEY||!me) return; const before=unreadCount(); const fresh=Store.load(); if(!fresh) return; db=fresh; me=userById(me.id)||me; const n=unreadCount(); paintBadge(n>before); if(n>before) toast('New notification'); });
+/* someone else changed the data: refresh the screen unless the user is in the middle of typing */
+function onRemote(fresh){
+  if(stable(fresh)===stable(db)) return;
+  const before=me?unreadCount():0;
+  db=fresh;
+  if(!me) return;
+  const u=userById(me.id);
+  if(!u||!u.active){ logout(); toast('Your account was changed by an administrator'); return; }
+  me=u;
+  const busy=$('#modal').classList.contains('open')||route==='new'||document.activeElement?.matches?.('input,textarea,select');
+  if(!busy) render();
+  const n=unreadCount(); paintBadge(n>before); if(n>before) toast('New notification');
+}
 </script>
 </body>
 </html>

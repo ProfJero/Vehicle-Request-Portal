@@ -1,0 +1,20 @@
+rules_version = '2';
+// The portal signs users in with its own accounts (not Firebase Auth), so the browser
+// talks to Firestore unauthenticated. These rules limit access to the portal's own
+// collections and close everything else in the project.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /moveit/{docId} {
+      allow read, write: if docId == 'meta';
+    }
+    match /moveit_requests/{id} {
+      allow read, write: if true;
+    }
+    match /moveit_notifs/{id} {
+      allow read, write: if true;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
