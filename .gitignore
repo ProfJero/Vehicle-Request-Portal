@@ -1,0 +1,4 @@
+node_modules/
+.wrangler/
+public/firebase.js.txt
+*-debug.log
