@@ -33,12 +33,20 @@ service cloud.firestore {
         && getAfter(myPath()).data.role == 'admin';
     }
 
-    // Departments, vehicles, drivers, destinations, delegation, counters
+    // Departments, vehicles, drivers, destinations, fuel prices, delegation, counters
     match /settings/app {
       allow read, write: if isMember();
     }
 
     match /requests/{id} {
+      allow read, write: if isMember();
+    }
+
+    match /fuel/{id} {
+      allow read, write: if isMember();
+    }
+
+    match /claims/{id} {
       allow read, write: if isMember();
     }
 

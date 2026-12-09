@@ -5,9 +5,11 @@ Live: https://vehicle-request-portal.diamondj04102026.workers.dev
 - **Sign-in:** Firebase Authentication (email + password). No passwords are stored in the code or in Firestore.
 - **Data:** Cloud Firestore, project `profjero-codelab`
   - `users/{uid}`: portal profile for each Firebase login (name, email, role, department, rank, active)
-  - `settings/app`: departments, vehicles, drivers, destinations, acting director, request counter
+  - `settings/app`: departments, vehicles, drivers, destinations, fuel prices, acting director, counters
   - `settings/setup`: marks that the first Administrator has set the portal up
   - `requests/{id}`: one document per vehicle request
+  - `fuel/{id}`: one document per fuel requisition
+  - `claims/{id}`: one document per claim
   - `notifications/{userId}`: each person's notifications
   - Changes from other users show up live (Firestore `onSnapshot`).
 - **Hosting:** Cloudflare Worker (`src/worker.js`), which serves `public/index.html` and the bundled Firebase SDK.
@@ -28,6 +30,8 @@ Live: https://vehicle-request-portal.diamondj04102026.workers.dev
 - **Add:** Users page → Create login. This creates the Firebase login and shows a temporary password.
   The person must choose a new password when they first sign in.
 - **Forgot password:** use "Forgot password?" on the sign-in page, or "Send password reset" on the Users page.
+- **Locked out as Administrator:** in Firebase console → Authentication → Users, reset your password; or in Firestore,
+  open `users/<your uid>` and set `active` to `true` and `role` to `admin`.
 - **Disable / Remove:** takes away portal access straight away. To delete the Firebase login itself,
   delete it in Authentication → Users.
 
